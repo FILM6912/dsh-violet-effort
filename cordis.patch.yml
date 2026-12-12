@@ -1,0 +1,4 @@
+- insert:
+    - id: violet-effort
+      name: '@local/violet-effort'
+      config: {}

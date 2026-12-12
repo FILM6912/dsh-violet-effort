@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import './client.js';
+const {palette,speedControl,selection,snap,results,effortView}=globalThis.violetTest;
+for(const provider of ['glm','codex','other']){
+  const model={id:provider+'-test'};
+  const view=(reasoning,saved)=>effortView({...model,reasoning},saved,'Default');
+  const efforts=[{id:'low',name:'Low'},{id:'high',name:'High'}];
+  for(const reasoning of [undefined,{}, {efforts:[]},{efforts:[efforts[0]],defaultEffort:'low'}]){
+    const fixed=view(reasoning);
+    assert.equal(fixed.adjustable,false);assert.equal(fixed.levels.length,1);
+    assert.ok(fixed.levels[fixed.index].name);
+  }
+  assert.deepEqual(selection(provider,model,'high'),{provider,model:model.id});
+  assert.equal(view({efforts}).levels.length,3);
+  assert.equal(view({efforts,defaultEffort:'high'}).index,1);
+  assert.equal(view({efforts,defaultEffort:'high'},'low').index,0);
+  assert.equal(view({efforts},'old').levels[0].retained,true);
+  assert.equal(view({efforts},'high').adjustable,true);
+}
+console.log('Multi-provider, fixed level, absent metadata, retained and adjustable states passed');
+const groups=[{id:'glm',name:'glm',models:[{id:'glm-5',name:'glm-5'}]},{id:'codex',name:'OpenAI Codex',models:[{id:'sol',name:'GPT-6.2 Sol'},{id:'astra',name:'GPT-6.3 Astra'}]}];
+const find=q=>results(groups,{provider:'codex',model:'astra'},q);
+assert.equal(find('')[0].selected,true);
+assert.equal(find('gPt63')[0].model.id,'astra');
+assert.equal(find('glm').length,1);
+assert.equal(find('openai').length,2);
+assert.equal(find('zzzz').length,0);
+assert.equal(groups[1].models[0].id,'sol');
+console.log('Model filter, active-first ordering and catalog immutability passed');
+for(let count=2;count<=20;count++) {
+  for(let i=0;i<count;i++) {
+    assert.equal(snap(i-.49,count),i);
+    assert.equal(snap(i+.49,count),i);
+    assert.equal(snap(i+.51,count),Math.min(i+1,count-1));
+  }
+}
+console.log('Continuous slider snap and endpoint checks passed');
+for(let count=2;count<=20;count++) assert.equal(new Set(Array.from({length:count},(_,i)=>palette(i,count)['--ve-accent'])).size,count);
+const a={id:'test',reasoning:{efforts:[{id:'low'},{id:'high'}]}}, b={...a,id:'test-fast'};
+const c=Object.freeze({provider:'codex',model:'gpt-6.3-astra',reasoningEffort:'medium'});
+let live=c,tier='fast',fail=false,ignore=false;
+const writes=[];
+const rpc={async call(channel,method,payload){
+  assert.equal(channel,'/api');
+  assert.equal(payload.sessionId,'test-session');
+  if(method==='subscriptions-auth.speed')return {ok:true,value:{tier,fastModels:[c.model]}};
+  assert.equal(method,'subscriptions-auth.setSpeed');
+  if(fail)return {ok:false,error:{message:'write failed'}};
+  writes.push(payload);if(!ignore)tier=payload.tier;
+  return {ok:true};
+}};
+const control=speedControl(rpc,'test-session',()=>live);
+assert.equal(await control.read(c),'fast');
+assert.equal(writes.length,0);
+assert.equal(await control.toggle(c,'fast'),'standard');
+assert.equal(await control.toggle(c,'standard'),'fast');
+assert.deepEqual(writes,['standard','fast'].map(tier=>({sessionId:'test-session',model:c.model,tier})));
+assert.equal(live.reasoningEffort,'medium');
+live={...c,provider:'glm'};assert.equal(await control.read(live),null);
+await assert.rejects(control.toggle(c,'fast'));
+live={...c,model:'unsupported'};assert.equal(await control.read(live),null);
+await assert.rejects(control.toggle(live,'fast'));assert.equal(writes.length,2);
+live=c;fail=true;await assert.rejects(control.toggle(c,'fast'));
+fail=false;ignore=true;await assert.rejects(control.toggle(c,'fast'));
+assert.equal(await control.read(c),'fast');
+console.log('Session speed, readback, model guard and failure checks passed');
+assert.deepEqual(selection('x',b,'high'),{provider:'x',model:'test-fast',reasoningEffort:'high'});
+for(const id of [undefined,'not-supported']) assert.deepEqual(selection('x',a,id),{provider:'x',model:'test'});
+console.log('Color, effort preservation and default checks passed');
