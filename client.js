@@ -109,8 +109,48 @@ function selection(provider,model,effort) {
 }
 // The composer overlay is a zero-height anchor; the dock begins after a 4px gap.
 function frameHeight(top,dock){return Math.max(0,Math.round(dock-top-4))}
+// Time is measured from the last occurrence, not from a hard cut at the loop seam.
+function accentAge(age,period,cue){return age<cue?-1:(age-cue)%period}
+// One presentation clock for every visible layer in this document. Never replay
+// a backlog of dropped frames, or include background time in the next step.
+function motionLoop(request,cancel,makePaint){
+  const layers=new Map(),interval=1000/60;
+  let raf=null,previous=null,due=0,time=0;
+  const ready=l=>l.visible&&l.width>0&&l.height>0&&(!l.still||l.dirty);
+  function schedule(){
+    for(const layer of layers.values())if(ready(layer)){
+      if(raf===null)raf=request(tick);
+      return;
+    }
+    if(raf!==null)cancel(raf);
+    raf=previous=null;
+  }
+  function tick(ms){
+    raf=null;
+    if(previous!==null&&ms<due-.8){schedule();return}
+    if(previous!==null)time+=Math.min(1000/30,Math.max(0,ms-previous))/1000;
+    due=previous===null||ms-due>=interval-.8?ms+interval:due+interval;
+    previous=ms;
+    for(const l of layers.values())if(ready(l)){
+      l.paint(l.n,time,l.width,l.height,l.fraction,l.changed,l.dpr,l.still);
+      l.dirty=false;
+    }
+    schedule();
+  }
+  return update=>{
+    const {id,remove,canvas,kind,...props}=update;
+    if(remove)layers.delete(id);
+    else {
+      if(canvas)layers.set(id,{paint:makePaint(canvas,kind),changed:-1,n:props.n});
+      const l=layers.get(id);if(!l)return;
+      if(props.n!==undefined&&l.n!==props.n)l.changed=time;
+      Object.assign(l,props);l.dirty=true;
+    }
+    schedule();
+  };
+}
 if (typeof window==='undefined') {
-  globalThis.violetTest = {palette,sceneFor,frameHeight,speedControl,selection,snap,results,effortView,effortLabel};
+  globalThis.violetTest = {palette,sceneFor,frameHeight,motionLoop,accentAge,speedControl,selection,snap,results,effortView,effortLabel};
 } else window.__ModuleLoader__.load({
   id:'@local/violet-effort',
   factory(require) {
@@ -118,8 +158,7 @@ if (typeof window==='undefined') {
     const name='conversation.input.model.options',ns='violetEffort';
 
     // Local, silent Canvas2D renderer. No globally mounted nodes or shared session state.
-    function makeRenderer(doc){
-    const media=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
+    function makeRenderer(createCanvas,themes,accentAge){
     let seed=7419,W=420,span=145,push=0,hot,track,railW,railH,hit=0;
     const rnd=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296),clamp=n=>Math.max(0,Math.min(n,1));
     const {sin,cos,PI,exp,pow,abs,sqrt}=Math,TAU=2*PI;
@@ -222,7 +261,7 @@ function eclipse(g,t){
  glow(g,-R*1.15,R*.15,R*.82,5,'#fff0ad',.78);
 }
 // Max — heat is sampled from a rising turbulent field, never a translated picture.
-const furnace=doc.createElement('canvas'),fc=furnace.getContext('2d');
+const furnace=createCanvas(),fc=furnace.getContext('2d');
 furnace.width=560;furnace.height=200;
 const image=fc.createImageData(560,200),rgba=image.data;
 const stops=[[0,0,0,0,0],[.085,145,3,7,45],[.21,238,12,2,196],[.38,255,52,4,250],[.56,255,121,5,255],[.74,255,198,42,255],[.93,255,240,151,255],[1,255,252,216,255]];
@@ -245,7 +284,7 @@ const swirlAt=columns(1.1,0),driftAt=columns(2.4,8);
 const colors32=new Uint32Array(new Uint8ClampedArray(ramp.flat()).buffer);
 const heat32=new Uint32Array(rgba.buffer,rgba.byteOffset,rgba.length/4);
 // The badge is ~140x28 CSS pixels. Sample the same field at its display scale.
-const mini=doc.createElement('canvas');mini.width=280;mini.height=50;
+const mini=createCanvas();mini.width=280;mini.height=50;
 const miniCtx=mini.getContext('2d'),miniImage=miniCtx.createImageData(280,50);
 const mini32=new Uint32Array(miniImage.data.buffer);
 let lastHeat=-1,lastMini=-1;
@@ -302,7 +341,7 @@ function edgePainter(c,phase){
   if(!w||!h)return;
   if(level!==4){if(active)ctx.clearRect(0,0,c.width,c.height);active=false;return}
   if(width!==w||height!==h)resize(w,h);
-  else if(active&&t===last&&!media.matches)return;
+  else if(active&&t===last)return;
   active=true;last=t;const pixels=buffer.data;
   for(let i=0;i<band;i++){
    const x=X[i],y=Y[i],d=Z[i],p=offsets[i];
@@ -321,7 +360,7 @@ function railFrame(n,t,f){
  g.clearRect(0,0,w,h);g.save();g.globalCompositeOperation='lighter';
  for(const [a,b,k,s] of stars){
   const u=(a+t*(.024+n*.016)*(.4+k))%1;
-  const opacity=(.29+.22*sin(k*19+3*t))*(u<=f?1.35:.45);
+  const opacity=(.29+.22*sin(k*19+3*t))*(u<=f?1.35:.45)*clamp(32*Math.min(u,1-u));
   dot(g,w*u,h*b,.35+k*.8,s>.55?'#ffffff':hot,opacity)
  }
  if(n===0){
@@ -331,12 +370,12 @@ function railFrame(n,t,f){
   }
   for(let i=0;i<3;i++){
    const phase=(t*.55+i/3)%1;
-   ring(g,X,m,14+phase*65,'#88deff',.92*(1-phase),m*(.45+phase*.86));
+   ring(g,X,m,14+phase*65,'#88deff',.92*(1-phase)*clamp(phase*14),m*(.45+phase*.86));
   }
  }else if(n===1){
   for(let i=0;i<7;i++){
    const u=(t*.08+i*.145)%1;
-   shine(g,u*w,m+h*.27*sin(u*TAU+i),2+2*cos(i+t),'#ffd6ff',.5+.35*sin(i+t*1.7))
+   shine(g,u*w,m+h*.27*sin(u*TAU+i),2+2*cos(i+t),'#ffd6ff',(.5+.35*sin(i+t*1.7))*clamp(24*Math.min(u,1-u)))
   }
   for(const sign of [-1,1]){
    const a=t*2.7*sign,rx=46,ry=m*.54;
@@ -367,12 +406,12 @@ const accentPatterns=[
  {period:3.2,cues:[.12,.36,.53,.95,1.54,1.65,2.29,2.77]}
 ];
 function accents(g,n,t){
- if(media.matches)return;
  const s=accentPatterns[n],age=t-hit;
  if(age<0)return;
- const round=Math.floor(age/s.period),phase=age%s.period;
  for(let j=0;j<s.cues.length;j++){
-  const dt=phase-s.cues[j];if(dt<0||dt>1)continue;
+  const dt=accentAge(age,s.period,s.cues[j]);if(dt<0||dt>=1)continue;
+  const round=Math.floor((age-s.cues[j])/s.period);
+  g.save();g.globalAlpha*=clamp(dt/.06)*clamp((1-dt)/.14);
   const pulse=exp(-dt*7),mid=-span*.51;
   if(n===0){
    const X=W*.46*[-.58,-.18,.45,.5,-.35][j];
@@ -389,8 +428,9 @@ function accents(g,n,t){
    if(j%2)glow(g,0,mid,W*.38,12,'#ffd594',pulse)
   }else{
    const X=(stars[j+20][0]-.5)*W,Y=-span*(.5+dt*.74);
-   glow(g,X,Y,35,28,'#ff5406',pulse);for(let k=0;k<6;k++)dot(g,X+cos(k*6.8)*dt*75,Y+sin(k*5)*dt*53,1.4,'#ffe6a4',exp(-dt*4))
+    glow(g,X,Y,35,28,'#ff5406',pulse);for(let k=0;k<6;k++)dot(g,X+cos(k*6.8)*dt*75,Y+sin(k*5)*dt*53,1.4,'#ffe6a4',exp(-dt*4))
   }
+  g.restore();
  }
 }
 
@@ -401,13 +441,12 @@ function accents(g,n,t){
         const burn=edgePainter(c,31);
         return (n,t,w,h)=>{push=0;burn(n,t,w,h)};
       }
-      return function paint(n,t,w,h,f,changed){
-        const d=Math.min(2,doc.defaultView.devicePixelRatio||1);
+      return function paint(n,t,w,h,f,changed,d,still){
         if(c.width!==Math.round(w*d)||c.height!==Math.round(h*d)){
           c.width=Math.round(w*d);c.height=Math.round(h*d);
         }
         g.setTransform(d,0,0,d,0,0);g.lineCap='round';g.lineJoin='round';
-        hit=changed;push=media.matches?0:Math.max(0,1-(t-hit)*1.48);hot=themes[n];
+        hit=changed;push=still?0:Math.max(0,1-(t-hit)*1.48);hot=themes[n];
         if(kind==='track'){
           track=g;railW=w;railH=h;railFrame(n,t,(14+f*(w-28))/w);return;
         }
@@ -415,46 +454,87 @@ function accents(g,n,t){
         const height=badge?h*(n===4?.8:.76):h;
         g.clearRect(0,0,w,h);g.save();g.globalCompositeOperation='lighter';
         g.translate(w/2,h);g.scale(w/W,height/(span*1.08));
-        scenes[n](g,t,badge);accents(g,n,t);g.restore();
-        if(badge){glow(g,w*.5,h,w*.76,12,hot,.29);glow(g,w*(t*.29%1),h-1,26,3,hot,.72)}
+        scenes[n](g,t,badge);if(!still)accents(g,n,t);g.restore();
+        if(badge){
+          const x=w*(t*.29%1);
+          glow(g,w*.5,h,w*.76,12,hot,.29);glow(g,x,h-1,26,3,hot,.72);
+          if(x<26)glow(g,x+w,h-1,26,3,hot,.72);
+          if(x>w-26)glow(g,x-w,h-1,26,3,hot,.72);
+        }
       };
     };
     }
-    const renderers=new WeakMap();
+    const renderers=new WeakMap(),mainOnly=new WeakSet();
+    function workerMain(){
+      const render=makeRenderer(()=>new OffscreenCanvas(1,1),themes,accentAge);
+      const send=motionLoop(fn=>self.requestAnimationFrame(fn),id=>self.cancelAnimationFrame(id),render);
+      self.onmessage=e=>send(e.data);
+    }
+    function rendererPool(doc){
+      if(renderers.has(doc))return renderers.get(doc);
+      const win=doc.defaultView,clients=new Set();
+      let worker,send,url;
+      function failed(){
+        if(!worker)return;
+        worker.terminate();worker=null;mainOnly.add(doc);renderers.delete(doc);
+        // A transferred canvas cannot get its main-thread context back. Remount
+        // only our own canvases and keep the selector and chat state intact.
+        for(const retry of clients)retry();
+      }
+      if(!mainOnly.has(doc)&&win.Worker&&win.OffscreenCanvas&&win.HTMLCanvasElement.prototype.transferControlToOffscreen){
+        try{
+          const source=`'use strict';const themes=${JSON.stringify(themes)};\n${accentAge}\n${motionLoop}\n${makeRenderer}\n(${workerMain})();`;
+          url=win.URL.createObjectURL(new win.Blob([source],{type:'text/javascript'}));
+          worker=new win.Worker(url,{name:'Violet Effort'});
+          worker.onerror=failed;
+        }catch{mainOnly.add(doc)}
+      }
+      if(!worker)send=motionLoop(fn=>win.requestAnimationFrame(fn),id=>win.cancelAnimationFrame(id),makeRenderer(()=>doc.createElement('canvas'),themes,accentAge));
+      const pool={join(retry){clients.add(retry)},send(update){
+        if(send)return send(update);
+        if(!worker)return;
+        try{
+          if(update.canvas){
+            const canvas=update.canvas.transferControlToOffscreen();
+            worker.postMessage({...update,canvas},[canvas]);
+          }else worker.postMessage(update);
+        }catch{failed()}
+      },leave(retry){
+        clients.delete(retry);
+        if(clients.size)return;
+        worker?.terminate();worker=null;if(url)win.URL.revokeObjectURL(url);
+        if(renderers.get(doc)===pool)renderers.delete(doc);
+      }};
+      renderers.set(doc,pool);return pool;
+    }
+    let nextLayer=0;
     function Art({kind,n,fraction=0}){
-      const ref=R.useRef(null),state=R.useRef({n,fraction,changed:0});
+      const ref=R.useRef(null),state=R.useRef({n,fraction});
+      const [revision,remount]=R.useState(0);
       R.useLayoutEffect(()=>{
-        const doc=ref.current.ownerDocument,win=doc.defaultView;
-        if(state.current.n!==n)state.current.changed=win.performance.now()/1000;
         Object.assign(state.current,{n,fraction});state.current.draw?.();
       },[n,fraction]);
       R.useLayoutEffect(()=>{
         const c=ref.current,doc=c.ownerDocument,win=doc.defaultView;
-        if(!renderers.has(doc))renderers.set(doc,makeRenderer(doc));
-        const paint=renderers.get(doc)(c,kind);
+        const pool=rendererPool(doc),id=++nextLayer,retry=()=>remount(v=>v+1);
+        pool.join(retry);
         const media=win.matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)');
-        let raf=0,last=-100,visible=true,width=0,height=0;
-        // Keep one deadline per canvas so 90/120/144 Hz screens don't accumulate drift.
-        const interval=kind==='scene'?1000/30:1000/60;
-        function tick(ms){
-          raf=0;
-          if(doc.hidden||!visible||!width||!height)return;
-          if(ms-last>=interval-.6){
-            const {n,fraction,changed}=state.current;
-            paint(n,ms/1000,width,height,fraction,changed);
-            last=ms-last>=interval*2?ms:last+interval;
-          }
-          if(!media.matches)raf=win.requestAnimationFrame(tick);
+        let mounted=false,visible=true,width=0,height=0,disposed=false;
+        function draw(){
+          if(disposed||(!mounted&&(!width||!height)))return;
+          const {n,fraction}=state.current;
+          pool.send({id,kind,n,fraction,width,height,visible:visible&&!doc.hidden,still:media.matches,
+            dpr:Math.min(2,win.devicePixelRatio||1),canvas:mounted?undefined:c});
+          mounted=true;
         }
-        function draw(){last=-100;if(!raf)raf=win.requestAnimationFrame(tick)}
         state.current.draw=draw;
         const resize=new win.ResizeObserver(()=>{width=c.clientWidth;height=c.clientHeight;draw()});resize.observe(c);
         const watch=new win.IntersectionObserver(([entry])=>{visible=entry.isIntersecting;draw()});watch.observe(c);
         doc.addEventListener('visibilitychange',draw);media.addEventListener('change',draw);
-        return ()=>{state.current.draw=null;watch.disconnect();resize.disconnect();win.cancelAnimationFrame(raf);doc.removeEventListener('visibilitychange',draw);media.removeEventListener('change',draw)};
-      },[kind]);
+        return ()=>{disposed=true;state.current.draw=null;watch.disconnect();resize.disconnect();doc.removeEventListener('visibilitychange',draw);media.removeEventListener('change',draw);if(mounted)pool.send({id,remove:true});pool.leave(retry)};
+      },[kind,revision]);
       const style=kind==='frame'?{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none',borderRadius:'inherit'}:undefined;
-      return h('canvas',{ref,className:'ve-'+kind,style,'aria-hidden':true});
+      return h('canvas',{key:revision,ref,className:'ve-'+kind,style,'aria-hidden':true});
     }
     const css=`
 /* Only replace the two direct native rows while our complete selector is present. */

@@ -4,6 +4,46 @@ const {palette,speedControl,selection,snap,results,effortView,effortLabel}=globa
 const supported=['none','minimal','low','medium','high','xhigh','max'];
 const {sceneFor}=globalThis.violetTest;
 const {frameHeight}=globalThis.violetTest;
+const {motionLoop,accentAge}=globalThis.violetTest;
+// Replay a 117ms stall while both the panel and the composer are visible.
+{
+  let queued=null;
+  const seen={scene:[],frame:[]};
+  const send=motionLoop(fn=>{assert.equal(queued,null);queued=fn;return 1},()=>{queued=null},
+    (_,kind)=>(n,t,w,h,f,changed)=>seen[kind].push({t,n,changed}));
+  function step(ms){const run=queued;queued=null;run(ms)}
+  for(const kind of Object.keys(seen))send({id:kind,kind,canvas:{},width:400,height:100,n:4,visible:true,still:false});
+  for(const ms of [0,16.7,33.4,150.4,167.1,183.8])step(ms);
+  assert.deepEqual(seen.scene,seen.frame,'all layers use the same clock');
+  assert.equal(seen.frame.length,6);
+  const dt=seen.scene.slice(1).map(({t},i)=>t-seen.scene[i].t);
+  assert.ok(dt.every(d=>d>0&&d<=.034),'a stall must not skip a chunk of motion');
+  send({id:'scene',visible:false});send({id:'frame',still:true});step(200);
+  assert.equal(queued,null,'no idle frames for hidden or reduced-motion layers');
+  const paused=seen.frame.at(-1).t;
+  send({id:'frame',still:false});step(50000);
+  assert.equal(seen.frame.at(-1).t,paused,'no catch-up after hiding');
+  send({id:'scene',remove:true});step(50016.7);
+  assert.ok(seen.frame.at(-1).t>paused,'closing the menu keeps the active composer clock');
+  send({id:'frame',n:2});step(50033.4);
+  const change=seen.frame.at(-1).changed;
+  send({id:'frame',n:2,width:620});step(50050.1);
+  assert.equal(seen.frame.at(-1).changed,change,'resizing is not an effort change');
+  send({id:'frame',remove:true});assert.equal(queued,null);
+  assert.ok(Math.abs(accentAge(3.21,3.2,2.77)-.44)<1e-8,'last ember crosses the loop boundary');
+  assert.ok(accentAge(.01,3.2,2.77)<0,'no ember before the first cue');
+  console.log('Shared timeline, dropped frames, pause/resume and loop seams passed');
+}
+for(const hz of [60,90,120,144]){
+  let queued,prev=-1,draws=0;
+  const update=motionLoop(fn=>{queued=fn;return 0},()=>{queued=null},()=>((n,t)=>{
+    assert.ok(t>prev);prev=t;draws++;
+  }));
+  update({id:1,kind:'badge',canvas:{},width:150,height:28,n:4,visible:true,still:false});
+  for(let i=0;i<=hz*12;i++)queued(i*1000/hz);
+  assert.ok(Math.abs(draws-721)<=1,`cadence drift on ${hz}Hz screen: ${draws}`);
+  update({id:1,remove:true});assert.equal(queued,null);
+}
 assert.equal(frameHeight(902,1006),100,'zero-height overlay must span the composer');
 assert.equal(frameHeight(812,1006),190,'multiline composer');
 assert.equal(frameHeight(902,850),0,'ignore unrelated dock above this composer');
