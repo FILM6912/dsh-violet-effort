@@ -2,6 +2,21 @@ import assert from 'node:assert/strict';
 import './client.js';
 const {palette,speedControl,selection,snap,results,effortView,effortLabel}=globalThis.violetTest;
 const supported=['none','minimal','low','medium','high','xhigh','max'];
+const {sceneFor}=globalThis.violetTest;
+const {frameHeight}=globalThis.violetTest;
+assert.equal(frameHeight(902,1006),100,'zero-height overlay must span the composer');
+assert.equal(frameHeight(812,1006),190,'multiline composer');
+assert.equal(frameHeight(902,850),0,'ignore unrelated dock above this composer');
+for (const [ids,expected] of [
+  [supported,[0,0,0,1,2,3,4]],
+  [['low','high','max'],[0,2,4]],
+  [['low','medium','high','xhigh'],[0,1,2,4]],
+  [['low','high'],[0,4]],
+  [['high'],[-1]]
+]) assert.deepEqual(ids.map((id,i)=>sceneFor(i,ids.length,id)),expected);
+assert.equal(palette(2,3,'max')['--ve-accent'],'#ff5364');
+assert.equal(palette(1,3,'high')['--ve-accent'],'#ffdb52');
+console.log('Scene mapping, terminal-only fire and fixed models passed');
 const astra=(ids,defaultEffort)=>({id:'gpt-6.3-astra',reasoning:{efforts:ids.map(id=>({id,name:id})),defaultEffort}});
 const mixed=astra([...supported,'persistent'],'medium');
 for(const model of [mixed,astra(supported,'medium'),astra([...supported,'persistent'],'persistent')]){
