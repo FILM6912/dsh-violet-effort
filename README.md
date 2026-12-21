@@ -12,6 +12,8 @@ A DeepSeek Harness plugin that turns the composer model menu into a ChatGPT-styl
   A blue-to-violet gradient slider that sets the reasoning effort for any provider.
 - สีและชื่อระดับเปลี่ยนตามระดับที่เลือก แอนิเมชันนุ่มนวล รองรับ `prefers-reduced-motion`
   The color and label follow the selected level, with smooth motion that respects reduced-motion.
+- แสดงชื่อ Effort ตามที่โมเดลระบุ เช่น `Extra High` หรือ `Max` ถ้าไม่มีชื่อจะใช้ ID ของระดับนั้น
+  Effort labels use the model's own names, falling back to the effort ID if unnamed.
 - กดชื่อโมเดลเพื่อเปิดรายการค้นหาโมเดล (ค้นหาได้ เลือกด้วยคีย์บอร์ดได้)
   Click the model name to open a searchable, keyboard-friendly model list.
 - ปุ่มสายฟ้า ⚡ สลับ **Fast / Standard** ของแชต Codex ผ่าน [dsh-plugin-subscriptions](https://github.com/V1ki/dsh-plugin-subscriptions) (เหลือง = Fast, เทา = Standard)

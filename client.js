@@ -43,8 +43,42 @@ function speedControl(rpc,sessionId,current){
   }
   return {read,toggle};
 }
-function effortView(model,saved,standard){
+function effortLabel(level){
+  return level.name?.trim() ? level.name : level.id;
+}
+// Discovery can advertise levels (e.g. persistent) rejected by Codex requests.
+const codexIds=new Set(['none','minimal','low','medium','high','xhigh','max']);
+function codexOptions(model){
+  const r=model.reasoning;
+  const levels=(r?.efforts??[]).filter(l=>codexIds.has(l.id));
+  const fallback=levels.find(l=>l.id===r?.defaultEffort)??levels.find(l=>l.id==='high')??levels.find(l=>l.id==='medium')??levels[0];
+  return {levels,fallback};
+}
+// Z.ai rejects omitted effort (pi-ai sends thinking: disabled) for GLM-5.4.
+function requiredThinking(provider,model){
+  if(provider!=='zai'||model.id!=='glm-5.4')return null;
+  const r=model.reasoning;
+  const levels=(r?.efforts??[]).filter(l=>['low','high','max'].includes(l.id));
+  if(!levels.length)return null;
+  const fallback=levels.find(l=>l.id===r.defaultEffort)??levels.find(l=>l.id==='low')??levels[0];
+  return {levels,fallback};
+}
+function effortView(model,saved,standard,provider){
   const r=model.reasoning, advertised=r?.efforts??[];
+  if(provider==='codex'){
+    const {levels,fallback}=codexOptions(model);
+    if(r?.defaultEffort==null||!levels.length)levels.unshift({id:undefined,name:standard});
+    const reset=r?.defaultEffort==null||!fallback?0:levels.indexOf(fallback);
+    const index=levels.findIndex(l=>l.id===(saved??r?.defaultEffort));
+    return {levels,index:index<0?reset:index,reset,needsSelection:index<0,adjustable:levels.length>1};
+  }
+  const required=requiredThinking(provider,model);
+  if(required){
+    const {levels,fallback}=required;
+    const index=levels.findIndex(l=>l.id===(saved??r.defaultEffort));
+    const reset=levels.indexOf(fallback);
+    return {levels,index:index<0?reset:index,reset,needsSelection:index<0,adjustable:levels.length>1};
+  }
   const fallback={id:undefined,name:standard};
   const levels=r?.defaultEffort===undefined?[fallback,...advertised]:[...advertised];
   const effective=saved??r?.defaultEffort;
@@ -57,11 +91,17 @@ function effortView(model,saved,standard){
   return {levels,index:Math.max(0,index),adjustable:levels.length>1};
 }
 function selection(provider,model,effort) {
+  if(provider==='codex'){
+    const {levels,fallback}=codexOptions(model);
+    if(effort!==undefined&&!levels.some(l=>l.id===effort))effort=fallback?.id;
+  }
+  const required=requiredThinking(provider,model);
+  if(required&&!required.levels.some(l=>l.id===effort))effort=required.fallback.id;
   const allowed = effort!==undefined && model.reasoning?.efforts?.some(l=>l.id===effort);
   return {provider,model:model.id,...(allowed?{reasoningEffort:effort}:{})};
 }
 if (typeof window==='undefined') {
-  globalThis.violetTest = {palette,speedControl,selection,snap,results,effortView};
+  globalThis.violetTest = {palette,speedControl,selection,snap,results,effortView,effortLabel};
 } else window.__ModuleLoader__.load({
   id:'@local/violet-effort',
   factory(require) {
@@ -119,9 +159,16 @@ if (typeof window==='undefined') {
 .ve26 :focus-visible,.ve26 .ve-model:has(:focus-visible){outline:2px solid currentColor;outline-offset:1px}
 .ve26 .ve-rail{position:relative;height:46px;margin:0 11px 1px 12px;direction:ltr}
 .ve26 .ve-art{position:absolute;inset:11px 0;border-radius:20px;overflow:hidden;background:radial-gradient(ellipse 24% 130% at 13% 40%,#ffffff36,transparent),linear-gradient(95deg,var(--ve-start),var(--ve-mid) 47%,var(--ve-accent) 90%);box-shadow:inset 0 1px 1px #ffffff20;pointer-events:none}
-.ve26 .ve-art:after{content:'';position:absolute;inset:0;background:radial-gradient(ellipse 36% 95% at 40% 110%,#ffffff32,transparent),radial-gradient(ellipse 40% 90% at 25% -28%,#ffffff27,transparent)}
-.ve26 .ve-art:before{content:'';position:absolute;inset:-3px -9px;background:radial-gradient(circle at 32% 36%,#fffc .6px,transparent 1.4px) 0 0/41px 27px,radial-gradient(circle at 70% 69%,#fffb .6px,transparent 1.7px) 0 0/57px 21px,radial-gradient(circle at 25% 18%,#fff8 .5px,transparent 1.3px) 0 0/23px 17px;transition:transform .52s var(--ease)}
-.ve26 .ve-rail:not(.ve-fixed):hover .ve-art:before{transform:translate(6px,-2px)}
+.ve26 .ve-art:after{content:'';position:absolute;inset:-6px;background:radial-gradient(circle at 25% 18%,#fff9 .5px,transparent 1.3px) 0 0/23px 17px,radial-gradient(ellipse 36% 95% at 40% 110%,#ffffff32,transparent),radial-gradient(ellipse 40% 90% at 25% -28%,#ffffff27,transparent)}
+.ve26 .ve-art:before{content:'';position:absolute;inset:-6px;background:radial-gradient(circle at 32% 36%,#fffc .6px,transparent 1.4px) 0 0/41px 27px,radial-gradient(circle at 70% 69%,#fffb .6px,transparent 1.7px) 0 0/57px 21px}
+@media(prefers-reduced-motion:no-preference){
+  .ve26 .ve-rail:not(.ve-fixed) .ve-art:before{animation:ve-orbit 4.8s linear infinite}
+  .ve26 .ve-rail:not(.ve-fixed) .ve-art:after{animation:ve-orbit 7s linear -2s infinite reverse}
+  @keyframes ve-orbit{
+    from{transform:rotate(0turn) translateX(4px) rotate(0turn)}
+    to{transform:rotate(1turn) translateX(4px) rotate(-1turn)}
+  }
+}
 .ve26 .ve-fixed{cursor:not-allowed}
 .ve26 .ve-fixed .ve-art{opacity:.58;filter:saturate(.72)}
 .ve26 .ve-lock{display:grid;place-items:center;position:absolute;inset:0;pointer-events:none}
@@ -208,17 +255,17 @@ if (typeof window==='undefined') {
         return ()=>clearTimeout(timeout);
       },[draft,identity,effective,state.pending]);
       if(!model)return null;
-      const {levels,index,adjustable}=effortView(model,c.reasoningEffort,t('standard'));
+      const view=effortView(model,c.reasoningEffort,t('standard'),c.provider);
+      const {levels,index,adjustable,needsSelection}=view;
       const busy=locked||!!state.pending||state.status==='loading';
       const current=draft?.identity===identity && levels[draft.i]?draft.i:index;
       const tracking=draft?.identity===identity && draft.moved && Number.isFinite(draft.raw);
       const position=tracking?Math.min(draft.raw,levels.length-1):current;
-      const actual=levels[current].name;
-      const label=adjustable && current===levels.length-1 && /^(xhigh|extra high|max|ultra)$/i.test(actual.trim())?'Ultra':actual;
+      const label=needsSelection&&draft?.identity!==identity?t('chooseEffort'):effortLabel(levels[current]);
       if(choosing)return h('div',{className:'ve26',style:palette(current,levels.length),onBlur:e=>{if(!e.relatedTarget)e.stopPropagation();},onMouseDown:e=>{if(!e.target.closest('input,button'))e.preventDefault();}},
         h('style',null,css),h(Picker,{groups:state.groups,active:c,t,back,busy,pick:row=>{
           if(busy||sending.current)return;
-          if(row.selected){back();return;}
+          if(row.selected&&!needsSelection){back();return;}
           submit(selection(row.group.id,row.model,row.model.reasoning?.defaultEffort)).then(ok=>{if(ok)back();});
         }}));
       async function submit(value) {
@@ -233,19 +280,19 @@ if (typeof window==='undefined') {
         finally {sending.current=false;}
       }
       function commit(i) {
-        if(busy||sending.current||!levels[i]||i===index){setDraft(null);return;}
+        if(busy||sending.current||!levels[i]||(i===index&&!needsSelection)){setDraft(null);return;}
         setDraft({identity,i,submitted:true,effort:levels[i].id});
         return submit(selection(c.provider,model,levels[i].id));
       }
-      const reset=levels.findIndex(l=>l.id===r?.defaultEffort);
+      const reset=view.reset??levels.findIndex(l=>l.id===r?.defaultEffort);
       return h('div',{className:'ve26','data-top':adjustable&&current===levels.length-1?'':undefined,style:palette(current,levels.length),'aria-busy':!!state.pending,
         onMouseDown:e=>{if(!e.target.closest('input,select,button'))e.preventDefault();},
         onKeyDown:e=>{if(e.key!=='Escape')e.stopPropagation();},
         onBlur:e=>{if(e.relatedTarget===null)e.stopPropagation();}},
         h('style',null,css),h('div',{className:'ve-head'},
           h(Speed,{key:sessionId+identity,speed,c,t,busy,reportFailure}),
-          h('button',{type:'button',ref:trigger,className:'ve-model',title:`${t('model')} · Teamwork — ${model.name} (${actual})`,'aria-label':`${t('model')} · Teamwork: ${model.name}, ${label}`,'aria-haspopup':'listbox','aria-disabled':busy,onClick:()=>{if(!busy)setChoosing(true);}},h('b',{'aria-live':'polite'},label),h('span',{className:'ve-name'},h('span',null,model.name),icon('m9 5 7 7-7 7'))),
-          h('button',{type:'button',title:t('reset'),'aria-label':t('reset'),'aria-disabled':busy||reset<0||reset===index,onClick:()=>commit(reset)},icon('M3 5v6h6M3 11a9 9 0 1 1 2 7'))),
+          h('button',{type:'button',ref:trigger,className:'ve-model',title:`${t('model')} · Teamwork — ${model.name} (${label})`,'aria-label':`${t('model')} · Teamwork: ${model.name}, ${label}`,'aria-haspopup':'listbox','aria-disabled':busy,onClick:()=>{if(!busy)setChoosing(true);}},h('b',{'aria-live':'polite'},label),h('span',{className:'ve-name'},h('span',null,model.name),icon('m9 5 7 7-7 7'))),
+          h('button',{type:'button',title:t('reset'),'aria-label':t('reset'),'aria-disabled':busy||reset<0||(reset===index&&!needsSelection),onClick:()=>commit(reset)},icon('M3 5v6h6M3 11a9 9 0 1 1 2 7'))),
         !adjustable?h('div',{className:'ve-rail ve-fixed',role:'img',title:t('fixed'),'aria-label':`${label}: ${t('fixed')}`},
           h('div',{className:'ve-art','aria-hidden':true}),h('div',{className:'ve-lock'},icon('M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5zM12 14v3'))):
         h('div',{className:'ve-rail','data-drag':tracking?'':undefined,style:{'--pos':`${100*position/(levels.length-1)}%`}},
@@ -263,9 +310,9 @@ if (typeof window==='undefined') {
     }
     return {inject:['slots','modelDirectories','locale','connection'],apply(ctx){
       ctx.effect(()=>ctx.locale.register(ns,{
-        en:{fastOn:'Fast · Switch to Standard',fastOff:'Standard · Switch to Fast (may use more quota)',speedWait:'Checking speed…',speedRetry:'Speed unavailable · Click to retry',speedError:'Could not confirm speed. Click the lightning bolt to check again.',fixed:'This model has no adjustable reasoning levels.',back:'Back',search:'Search models',empty:'No matching models',standard:'Default',model:'Choose model',unsupported:'Fast mode is not available for this model.',reset:'Reset to default',effort:'Reasoning effort',error:'Could not save selection.'},
-        th:{fastOn:'Fast · กดเพื่อใช้ Standard',fastOff:'Standard · กดเพื่อใช้ Fast (อาจใช้โควตาเพิ่ม)',speedWait:'กำลังตรวจความเร็ว…',speedRetry:'อ่านความเร็วไม่ได้ · กดเพื่อลองใหม่',speedError:'ยืนยันความเร็วไม่ได้ กดสายฟ้าเพื่อตรวจอีกครั้ง',fixed:'โมเดลนี้ไม่มีระดับการคิดให้ปรับ',back:'ย้อนกลับ',search:'ค้นหาโมเดล',empty:'ไม่พบโมเดลที่ตรงกัน',standard:'ค่าเริ่มต้น',model:'เลือกโมเดล',unsupported:'โมเดลนี้ไม่มีตัวเลือก Fast mode',reset:'คืนค่าเริ่มต้น',effort:'ระดับการคิด',error:'บันทึกการเลือกไม่ได้'},
-        zh:{fastOn:'快速 · 切换到标准',fastOff:'标准 · 切换到快速（可能消耗更多额度）',speedWait:'正在检查速度…',speedRetry:'速度不可用，点击重试',speedError:'无法确认速度，请点击闪电重试。',fixed:'此模型没有可调的推理等级。',back:'返回',search:'搜索模型',empty:'未找到模型',standard:'默认',model:'选择模型',unsupported:'此模型没有快速模式选项。',reset:'恢复默认',effort:'推理等级',error:'无法保存选择。'}
+        en:{chooseEffort:'Choose effort',fastOn:'Fast · Switch to Standard',fastOff:'Standard · Switch to Fast (may use more quota)',speedWait:'Checking speed…',speedRetry:'Speed unavailable · Click to retry',speedError:'Could not confirm speed. Click the lightning bolt to check again.',fixed:'This model has no adjustable reasoning levels.',back:'Back',search:'Search models',empty:'No matching models',standard:'Default',model:'Choose model',unsupported:'Fast mode is not available for this model.',reset:'Reset to default',effort:'Reasoning effort',error:'Could not save selection.'},
+        th:{chooseEffort:'เลือกระดับการคิด',fastOn:'Fast · กดเพื่อใช้ Standard',fastOff:'Standard · กดเพื่อใช้ Fast (อาจใช้โควตาเพิ่ม)',speedWait:'กำลังตรวจความเร็ว…',speedRetry:'อ่านความเร็วไม่ได้ · กดเพื่อลองใหม่',speedError:'ยืนยันความเร็วไม่ได้ กดสายฟ้าเพื่อตรวจอีกครั้ง',fixed:'โมเดลนี้ไม่มีระดับการคิดให้ปรับ',back:'ย้อนกลับ',search:'ค้นหาโมเดล',empty:'ไม่พบโมเดลที่ตรงกัน',standard:'ค่าเริ่มต้น',model:'เลือกโมเดล',unsupported:'โมเดลนี้ไม่มีตัวเลือก Fast mode',reset:'คืนค่าเริ่มต้น',effort:'ระดับการคิด',error:'บันทึกการเลือกไม่ได้'},
+        zh:{chooseEffort:'选择推理等级',fastOn:'快速 · 切换到标准',fastOff:'标准 · 切换到快速（可能消耗更多额度）',speedWait:'正在检查速度…',speedRetry:'速度不可用，点击重试',speedError:'无法确认速度，请点击闪电重试。',fixed:'此模型没有可调的推理等级。',back:'返回',search:'搜索模型',empty:'未找到模型',standard:'默认',model:'选择模型',unsupported:'此模型没有快速模式选项。',reset:'恢复默认',effort:'推理等级',error:'无法保存选择。'}
       }));
       const models=ctx.modelDirectories,connection=ctx.get('connection');
       ctx.slots.inject(name,()=>{

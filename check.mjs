@@ -1,6 +1,47 @@
 import assert from 'node:assert/strict';
 import './client.js';
-const {palette,speedControl,selection,snap,results,effortView}=globalThis.violetTest;
+const {palette,speedControl,selection,snap,results,effortView,effortLabel}=globalThis.violetTest;
+const supported=['none','minimal','low','medium','high','xhigh','max'];
+const astra=(ids,defaultEffort)=>({id:'gpt-6.3-astra',reasoning:{efforts:ids.map(id=>({id,name:id})),defaultEffort}});
+const mixed=astra([...supported,'persistent'],'medium');
+for(const model of [mixed,astra(supported,'medium'),astra([...supported,'persistent'],'persistent')]){
+  const view=effortView(model,'persistent','Default','codex');
+  assert.deepEqual(view.levels.map(l=>l.id),supported);
+  assert.equal(view.needsSelection,true);
+  const reset=model.reasoning.defaultEffort==='medium'?'medium':'high';
+  assert.equal(view.levels[view.reset].id,reset);
+  assert.equal(selection('codex',model,'persistent').reasoningEffort,reset);
+  for(const id of supported){
+    const saved=effortView(model,id,'Default','codex');
+    assert.ok(!saved.needsSelection);
+    assert.equal(saved.levels[saved.index].id,id);
+    assert.equal(selection('codex',model,id).reasoningEffort,id);
+  }
+}
+const fixedCodex=astra(['persistent'],'persistent');
+assert.equal(effortView(fixedCodex,'persistent','Default','codex').adjustable,false);
+assert.deepEqual(selection('codex',fixedCodex,'persistent'),{provider:'codex',model:fixedCodex.id});
+assert.equal(selection('other',mixed,'persistent').reasoningEffort,'persistent');
+assert.equal(selection('codex',astra(['low','persistent'],'persistent'),'persistent').reasoningEffort,'low');
+assert.equal(selection('codex',astra(['high','persistent']),undefined).reasoningEffort,undefined);
+console.log('Codex slider, stale session reset, model defaults and provider isolation passed');
+const glm={id:'glm-5.4',reasoning:{efforts:['low','high','max'].map(id=>({id,name:id}))}};
+assert.equal(selection('zai',glm,glm.reasoning.defaultEffort).reasoningEffort,'low');
+for(const saved of [undefined,'off','medium','low','high','max']){
+  const view=effortView(glm,saved,'Default','zai');
+  assert.deepEqual(view.levels.map(l=>l.id),['low','high','max']);
+  assert.equal(view.needsSelection,!['low','high','max'].includes(saved));
+  assert.equal(selection('zai',glm,saved).reasoningEffort,view.levels[view.index].id);
+}
+assert.equal(selection('other',glm,undefined).reasoningEffort,undefined);
+assert.equal(selection('zai',{...glm,reasoning:{...glm.reasoning,defaultEffort:'high'}},undefined).reasoningEffort,'high');
+for(const name of ['XHigh','Extra High','Max','Ultra','สูงสุด',undefined,'  ']){
+  const efforts=[{id:'low',name:'Low'},{id:'xhigh',name}];
+  const model={id:'sample',reasoning:{efforts,defaultEffort:'low'}};
+  const {levels,index}=effortView(model,'xhigh','Default');
+  assert.equal(effortLabel(levels[index]),name?.trim()||'xhigh');
+  assert.equal(selection('test',model,levels[index].id).reasoningEffort,'xhigh');
+}
 for(const provider of ['glm','codex','other']){
   const model={id:provider+'-test'};
   const view=(reasoning,saved)=>effortView({...model,reasoning},saved,'Default');
