@@ -8,8 +8,8 @@ A DeepSeek Harness plugin that turns the composer model menu into a ChatGPT-styl
 
 ## ฟีเจอร์ / Features
 
-- ลากแถบเลื่อนเพื่อเปลี่ยนระดับการคิดตามที่โมเดลรองรับ แอนิเมชันในเมนูและปุ่มโมเดลไม่มีเสียง และเฉพาะระดับสูงสุดที่ปรับได้จะแสดงไฟรอบกรอบ โดยไม่ใส่ภาพพื้นหลังในช่องพิมพ์
-  Silent slider and model-button animations follow the provider's levels. Only the highest adjustable setting lights the frames; the editor background stays clear.
+- ลากแถบเลื่อนเพื่อเปลี่ยนระดับการคิดตามที่โมเดลรองรับ ระดับสูงสุดแสดงไฟแบบไม่มีเสียงเฉพาะในเมนูและปุ่มโมเดล กรอบช่องแชตเปลี่ยนสีตามระดับโดยไม่มีเปลวไฟ
+  Silent flames appear only in the menu and model button at the highest adjustable level. The composer keeps a static outline in the selected level’s color.
 - สีและชื่อระดับเปลี่ยนตามระดับที่เลือก แอนิเมชันนุ่มนวล รองรับ `prefers-reduced-motion`
   The color and label follow the selected level, with smooth motion that respects reduced-motion.
 - แสดงชื่อ Effort ตามที่โมเดลระบุ เช่น `Extra High` หรือ `Max` ถ้าไม่มีชื่อจะใช้ ID ของระดับนั้น
