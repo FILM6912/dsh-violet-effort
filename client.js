@@ -697,8 +697,7 @@ function accents(g,n,t){
         return ()=>{win.cancelAnimationFrame(initial);win.clearInterval(timer);win.removeEventListener('resize',measure);doc.removeEventListener('visibilitychange',measure)};
       },[sessionId,enabled]);
       if(!enabled)return null;
-      return h('div',{'aria-hidden':true,ref,style:{...selected.style,position:'absolute',inset:'0 0 auto',pointerEvents:'none',zIndex:3,borderRadius:20,boxShadow:'inset 0 0 0 1.5px color-mix(in srgb,var(--ve-accent) 78%,transparent),0 0 12px color-mix(in srgb,var(--ve-accent) 22%,transparent)'}},
-        selected.n===4?h(Art,{kind:'frame',n:4}):null);
+      return h('div',{'aria-hidden':true,ref,style:{...selected.style,position:'absolute',inset:'0 0 auto',pointerEvents:'none',zIndex:3,borderRadius:20,boxShadow:'inset 0 0 0 1.5px color-mix(in srgb,var(--ve-accent) 78%,transparent),0 0 12px color-mix(in srgb,var(--ve-accent) 22%,transparent)'}});
     }
     function Picker({groups,active,t,back,pick,busy}) {
       const [query,setQuery]=R.useState(''),[cursor,setCursor]=R.useState(0);
